@@ -1,0 +1,206 @@
+from fastapi import FastAPI, HTTPException, Depends
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, EmailStr
+from supabase import create_client, Client
+import os
+from dotenv import load_dotenv
+import bcrypt
+import jwt
+from datetime import datetime, timedelta
+
+load_dotenv()
+
+app = FastAPI(title="İKEA-Ozon SaaS API")
+
+# CORS (frontend bağlanabilsin)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Supabase client
+supabase: Client = create_client(
+    os.getenv("SUPABASE_URL"),
+    os.getenv("SUPABASE_KEY")
+)
+
+JWT_SECRET = os.getenv("JWT_SECRET")
+
+# === MODELS ===
+
+class UserRegister(BaseModel):
+    email: EmailStr
+    password: str
+    name: str
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+class OzonCredentials(BaseModel):
+    client_id: str
+    api_key: str
+
+# === AUTH ENDPOINTS ===
+
+@app.post("/auth/register")
+async def register(user: UserRegister):
+    """Kullanıcı kaydı"""
+    
+    # Şifreyi hash'le
+    password_hash = bcrypt.hashpw(user.password.encode(), bcrypt.gensalt()).decode()
+    
+    try:
+        # Veritabanına ekle
+        result = supabase.table("users").insert({
+            "email": user.email,
+            "password_hash": password_hash,
+            "name": user.name,
+            "trial_ends_at": (datetime.now() + timedelta(days=7)).isoformat()
+        }).execute()
+        
+        return {
+            "success": True,
+            "message": "Kayıt başarılı! 7 günlük ücretsiz deneme başladı.",
+            "user_id": result.data[0]["id"]
+        }
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.post("/auth/login")
+async def login(user: UserLogin):
+    """Kullanıcı girişi"""
+    
+    # Kullanıcıyı bul
+    result = supabase.table("users").select("*").eq("email", user.email).execute()
+    
+    if not result.data:
+        raise HTTPException(status_code=401, detail="Email veya şifre hatalı")
+    
+    db_user = result.data[0]
+    
+    # Şifreyi kontrol et
+    if not bcrypt.checkpw(user.password.encode(), db_user["password_hash"].encode()):
+        raise HTTPException(status_code=401, detail="Email veya şifre hatalı")
+    
+    # JWT token oluştur
+    token = jwt.encode({
+        "user_id": db_user["id"],
+        "email": db_user["email"],
+        "exp": datetime.utcnow() + timedelta(days=30)
+    }, JWT_SECRET, algorithm="HS256")
+    
+    return {
+        "success": True,
+        "token": token,
+        "user": {
+            "id": db_user["id"],
+            "email": db_user["email"],
+            "name": db_user["name"],
+            "plan": db_user["plan"]
+        }
+    }
+
+# === PRODUCT ENDPOINTS ===
+
+@app.get("/products")
+async def get_products(category: str = "lambalar"):
+    """İKEA ürünlerini döndür"""
+    
+    import json
+    import os
+    
+    # Kategori → Dosya mapping
+    category_map = {
+        "lambalar": "ikea_aydinlatma_20260220_134935.json",
+        "kulplar": "ikea_kulplar_STOK_20260220_004806.json",
+        "cerceveler": "ikea_aydinlatma_20260220_134935.json",  # Geçici
+        "sepetler": "ikea_aydinlatma_20260220_134935.json"     # Geçici
+    }
+    
+    file_name = category_map.get(category.lower(), category_map["lambalar"])
+    data_path = "/Users/mahmutdizci/Projects/ikea-ozon-saas/data"
+    file_path = os.path.join(data_path, file_name)
+    
+    print(f"📂 Kategori: {category}")
+    print(f"📄 Dosya: {file_name}")
+    print(f"📍 Yol: {file_path}")
+    
+    # ... geri kalan kod aynı
+```
+
+Kaydet, restart!
+
+---
+
+## **PROBLEM 2 & 3: Frontend Sorunları**
+
+Replit chat'e:
+```
+Fix 3 issues:
+
+1. Category selection: Make sure the API is called with correct category parameter when user changes dropdown
+
+2. Show only first 5 products, blur/hide the rest with locked message showing actual remaining count: "{total - 5} more products"
+
+3. Add "Refresh Products" button that appears after category selection to reload products when category changes
+
+# === HEALTH CHECK ===
+
+@app.get("/")
+async def root():
+    return {
+        "status": "online",
+        "message": "İKEA-Ozon SaaS API",
+        "version": "1.0.0"
+    }
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)
+@app.get("/products")
+async def get_products(category: str = "lambalar"):
+    """İKEA ürünlerini döndür (database'den veya JSON'dan)"""
+    
+    import json
+    
+    # JSON'dan oku (geçici)
+    json_files = {
+        "lambalar": "/Users/mahmutdizci/Projects/ikea-ozon-saas/data/ikea_aydinlatma_20260220_134935.json",
+        "kulplar": "/Users/mahmutdizci/Projects/ikea-ozon-saas/data/ikea_kulplar_STOK_20260220_004806.json"
+    }
+    
+    file_path = json_files.get(category.lower())
+    
+    if not file_path:
+        return {"products": [], "total": 0}
+    
+    try:
+        with open(file_path, 'r', encoding='utf-8') as f:
+            ikea_products = json.load(f)
+        
+        # Format'a çevir
+        products = []
+        for p in ikea_products[:300]:  # Max 300
+            try:
+                price_try = float(p['price'].replace('₺', '').replace('.', '').replace(',', '.'))
+                price_usd = round((price_try / 34.0) * 2, 2)
+                
+                products.append({
+                    "sku": p['sku'],
+                    "name": p['name'],
+                    "price_try": price_try,
+                    "price_usd": price_usd,
+                    "thumbnail": p['images'][0] if p['images'] else "",
+                    "stock": "In Stock" if p.get('stock_status') else "Unknown"
+                })
+            except:
+                continue
+        
+        return {"products": products, "total": len(products)}
+        
+    except Exception as e:
+        return {"error": str(e), "products": [], "total": 0}

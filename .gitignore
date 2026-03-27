@@ -1,0 +1,8 @@
+data/penti/*.html
+data/penti/debug_*.html
+data/penti/expanded/
+data/penti/translated/
+data/penti/upload/
+logs/
+
+backend/venv/
